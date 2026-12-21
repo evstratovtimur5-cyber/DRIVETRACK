@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+
+<html lang="ru">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>DRIVE TRACK</title>
+
+<link rel="stylesheet"
+
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+
+* { box-sizing:border-box; }
+
+body {
+
+ margin:0;
+
+ background:#101319;
+
+ color:white;
+
+ font-family:Arial,sans-serif;
+
+}
+
+header {
+
+ padding:20px;
+
+ background:#191f29;
+
+ font-size:23px;
+
+ font-weight:bold;
+
+ letter-spacing:2px;
+
+}
+
+header span { color:#36a5ff; }
+
+.panel {
+
+ padding:16px;
+
+}
+
+#map {
+
+ height:55vh;
+
+ min-height:320px;
+
+ width:100%;
+
+}
+
+input,button {
+
+ width:100%;
+
+ padding:15px;
+
+ margin:7px 0;
+
+ border:0;
+
+ border-radius:10px;
+
+ font-size:16px;
+
+}
+
+input { background:#252d39;color:white; }
+
+button {
+
+ background:#1689ed;
+
+ color:white;
+
+ font-weight:bold;
+
+}
+
+.stop { background:#d83c47; }
+
+.status {
+
+ color:#55d994;
+
+ padding:10px 0;
+
+}
+
+.info {
+
+ background:#191f29;
+
+ border-radius:12px;
+
+ padding:15px;
+
+ margin-top:10px;
+
+}
+
+a { color:#55b4ff; }
+
+</style>
+
+</head>
+
+<body>
+
+<header>DRIVE <span>TRACK</span></header>
+
+<div class="panel">
+
+<div id="map"></div>
+
+<div class="info">
+
+ <div id="status" class="status">Ожидание запуска GPS</div>
+
+ <div id="coordinates">Координаты: нет данных</div>
+
+ <div id="distance">Расстояние: --</div>
+
+ <div id="eta">Время в пути: --</div>
+
+</div>
+
+<input id="destination"
+
+placeholder="Куда едем? Например, Москва">
+
+<button onclick="startTracking()">
+
+НАЧАТЬ ТРАНСЛЯЦИЮ
+
+</button>
+
+<button onclick="buildRoute()">
+
+ПОСТРОИТЬ МАРШРУТ
+
+</button>
+
+<button onclick="copyLink()">
+
+СКОПИРОВАТЬ ССЫЛКУ
+
+</button>
+
+<button class="stop" onclick="stopTracking()">
+
+ОСТАНОВИТЬ ТРАНСЛЯЦИЮ
+
+</button>
+
+<div id="share"></div>
+
+</div>
+
+<script>
+
+// ВСТАВЬ ДАННЫЕ СВОЕГО SUPABASE
+
+const SUPABASE_URL = "https://dwbyxeozixicqsyjqpmq.supabase.co";
+
+const SUPABASE_KEY = "sb_publishable_l8BIIqSSp3FZUxh2oUOCJg_W4mt2Yvn";
+
+const db = supabase.createClient(
+
+ SUPABASE_URL,
+
+ SUPABASE_KEY
+
+);
+
+const map = L.map('map').setView([55.75,37.61],12);
+
+L.tileLayer(
+
+ 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+
+ {
+
+  attribution:'OpenStreetMap'
+
+ }
+
+).addTo(map);
+
+let marker = null;
+
+let routeLine = null;
+
+let watchId = null;
+
+let trackToken = null;
+
+let currentPosition = null;
+
+let viewerTimer = null;
+
+const params = new URLSearchParams(location.search);
+
+const viewerToken = params.get('track');
+
+function status(message) {
+
+ document.getElementById('status').textContent = message;
+
+}
+
+// РЕЖИМ ПРОСМОТРА
+
+async function getLocation() {
+
+ const {data,error} = await db.rpc(
+
+  'get_tracking',
+
+  {p_token:viewerToken}
+
+ );
+
+ if(error || !data || data.length === 0) {
+
+  status('Трансляция недоступна');
+
+  return;
+
+ }
+
+ const p = data[0];
+
+ const pos = [p.lat,p.lng];
+
+ if(!marker) {
+
+  marker = L.marker(pos).addTo(map);
+
+ } else {
+
+  marker.setLatLng(pos);
+
+ }
+
+ map.setView(pos,15);
+
+ document.getElementById('coordinates').textContent =
+
+  `Координаты: ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
+
+ status('Машина передаёт координаты');
+
+}
+
+if(viewerToken) {
+
+ document.getElementById('destination').style.display='none';
+
+ status('Подключение к трансляции...');
+
+ getLocation();
+
+ viewerTimer = setInterval(getLocation,3000);
+
+}
+
+// СОЗДАНИЕ ТРАНСЛЯЦИИ
+
+async function startTracking() {
+
+ if(viewerToken) return;
+
+ if(!navigator.geolocation) {
+
+  status('GPS не поддерживается');
+
+  return;
+
+ }
+
+ const {data,error} = await db.rpc('create_tracking');
+
+ if(error || !data) {
+
+  status('Ошибка создания трансляции');
+
+  console.error(error);
+
+  return;
+
+ }
+
+ trackToken = data;
+
+ const link = location.origin +
+
+  location.pathname + '?track=' + trackToken;
+
+ document.getElementById('share').innerHTML =
+
+  `<a href="${link}">${link}</a>`;
+
+ status('Ожидание GPS...');
+
+ watchId = navigator.geolocation.watchPosition(
+
+  async position => {
+
+   const lat = position.coords.latitude;
